@@ -31,7 +31,7 @@
 
     <p id="txtContagem" class="contagem"></p>
 
-    <section id="card" class="card neutro" aria-live="polite">
+    <section id="card" class="card neutro" aria-live="polite" role="button" tabindex="-1">
       <div id="cIco" class="c-ico">▮</div>
       <div id="cStatus" class="c-status">Pronto</div>
       <div id="cDesc" class="c-desc">Escolha operador e setor, ligue a câmera e aponte para o código de barras.</div>
@@ -49,7 +49,14 @@
       </form>
     </div>
 
-    <div class="cab-lista"><h2>Últimas leituras</h2><span id="txtTotal"></span></div>
+    <div class="cab-lista" id="cabLista"><h2>Últimas leituras</h2><button id="btnResumo" class="lnk-resumo" hidden><span id="txtTotal"></span> <b>Resumo ›</b></button></div>
+    <div id="filtros" class="filtros" role="tablist" hidden>
+      <button data-f="" class="ativo">Tudo</button>
+      <button data-f="setor">Este setor</button>
+      <button data-f="semest">Sem estoque</button>
+      <button data-f="desc">Desconhecidos</button>
+      <button data-f="pend" hidden>Pendentes</button>
+    </div>
     <ul id="lista" class="lista"></ul>
   </main>
 
@@ -59,6 +66,31 @@
   </footer>
 
   <!-- ===================== diálogos ===================== -->
+
+  <dialog id="dlgDetalhe" class="detalhe">
+    <form method="dialog">
+      <div id="dtCab" class="dt-cab ok"><span id="dtIco" class="dt-ico">✓</span><div><small id="dtStatus">OK</small><h2 id="dtDesc"></h2></div></div>
+      <p id="dtExplica" class="dt-explica"></p>
+      <dl id="dtCampos" class="dt-campos"></dl>
+      <p id="dtSetorInfo" class="dt-setor"></p>
+      <div class="dt-acoes">
+        <button value="setor" id="dtFiltrar" type="submit">Ver só este setor</button>
+        <button value="apagar" id="dtApagar" class="perigo" type="submit">Apagar leitura</button>
+      </div>
+      <button value="" class="fraco">Fechar</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgResumo" class="detalhe">
+    <form method="dialog">
+      <h2>Resumo deste aparelho</h2>
+      <p id="rsSub"></p>
+      <div id="rsTiles" class="rs-tiles"></div>
+      <h3 class="rs-h">Por setor <small>toque para filtrar a lista</small></h3>
+      <div id="rsSetores" class="rs-setores"></div>
+      <button value="" class="fraco">Fechar</button>
+    </form>
+  </dialog>
 
   <dialog id="dlgMenu" class="folha">
     <form method="dialog">

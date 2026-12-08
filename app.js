@@ -365,7 +365,7 @@ async function processarCentral(codigo, origem, c) {
     leituras.push(pendente(item));
     Som.alerta();
     mostrar('semest', 'GUARDADO • SEM CONEXÃO', codigo, 'A leitura será enviada quando a central responder',
-      `${Central.fila.length} pendente(s) neste aparelho`);
+      `${Central.fila.length} pendente(s) neste aparelho`, leituras[leituras.length - 1]);
     atualizarTela();
   };
   if (Central.fila.length) { guardar(); Central.sincronizar(); return; }
@@ -381,18 +381,20 @@ async function processarCentral(codigo, origem, c) {
     Som.duplicado();
     const outroEan = l.ean !== codigo ? `Mesmo produto já lido pelo EAN ${l.ean}\n` : '';
     const quem = x.outro_coletor ? ` (coletor ${l.coletor_nome})` : '';
-    mostrar('dup', 'JÁ LIDO', codigo, l.descricao || '', `${outroEan}Lido em "${l.setor}" às ${hora(l.data_hora)} por ${l.operador}${quem}`);
+    mostrar('dup', 'JÁ LIDO', codigo, l.descricao || '', `${outroEan}Lido em "${l.setor}" às ${hora(l.data_hora)} por ${l.operador}${quem}`,
+      { ...daCentral(l), coletor: l.coletor_nome, jaLido: true });
   } else {
-    leituras.push(daCentral(l));
+    const nova = daCentral(l);
+    leituras.push(nova);
     if (x.status === 'DESCONHECIDO') {
       Som.alerta();
-      mostrar('desc', 'EAN DESCONHECIDO', l.ean, 'Não está no catálogo da central', pes + 'Gravado mesmo assim');
+      mostrar('desc', 'EAN DESCONHECIDO', l.ean, 'Não está no catálogo da central', pes + 'Gravado mesmo assim', nova);
     } else if (x.status === 'SEM_ESTOQUE') {
       Som.alerta();
-      mostrar('semest', 'OK • SEM ESTOQUE NO SISTEMA', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${l.estoque}`);
+      mostrar('semest', 'OK • SEM ESTOQUE NO SISTEMA', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${l.estoque}`, nova);
     } else {
       Som.ok();
-      mostrar('ok', 'OK', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${l.estoque}`);
+      mostrar('ok', 'OK', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${l.estoque}`, nova);
     }
   }
   atualizarTela();
@@ -412,9 +414,12 @@ function toast(msg) {
 }
 
 const ICONES = { neutro: '▮', ok: '✓', semest: '!', desc: '?', dup: '↺', erro: '✕' };
-function mostrar(classe, status, ean, desc, info) {
+let cardLeitura = null;      // leitura mostrada no cartão grande (toque abre o detalhe)
+let filtro = '';             // filtro da lista: '', setor, semest, desc, pend ou S:<setor>
+function mostrar(classe, status, ean, desc, info, leitura = null) {
+  cardLeitura = leitura;
   const card = $('#card');
-  card.className = 'card ' + classe;
+  card.className = 'card ' + classe + (leitura ? ' tocavel' : '');
   void card.offsetWidth;
   card.classList.add('pop');
   $('#cIco').textContent = ICONES[classe] || '▮';
@@ -452,14 +457,26 @@ function atualizarTela() {
   else if (Central.fila.length) { pil.classList.add('pend'); $('#pilulaTxt').textContent = `${Central.fila.length} pendente(s)`; }
   else $('#pilulaTxt').textContent = 'Central conectada';
   $('#txtTotal').textContent = leituras.length ? `${leituras.length} itens · ${noSetor} neste setor` : '';
+  $('#btnResumo').hidden = !leituras.length;
+  $('#filtros').hidden = !leituras.length;
+  const fp = $('#filtros [data-f="pend"]');
+  fp.hidden = !leituras.some((l) => l.pendente);
+  if (filtro === 'pend' && fp.hidden) filtro = '';
+  $('#filtros').querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.f === filtro || (filtro.startsWith('S:') && b.dataset.f === 'setor' && filtro.slice(2) === c.setor)));
+  let extra = $('#filtros [data-f^="S:"]');
+  if (filtro.startsWith('S:') && filtro.slice(2) !== c.setor) {
+    if (!extra) { extra = document.createElement('button'); $('#filtros').append(extra); }
+    extra.dataset.f = filtro; extra.textContent = filtro.slice(2) + ' ✕'; extra.className = 'ativo';
+  } else if (extra) extra.remove();
 
   const ul = $('#lista');
   const ultimoId = ul.dataset.ult || '';
   ul.replaceChildren();
-  const mostrar200 = leituras.slice(-200).reverse();
+  const filtradas = leituras.filter((l) => passaFiltro(l, c));
+  const mostrar200 = filtradas.slice(-200).reverse();
   if (!mostrar200.length) {
     const li = document.createElement('li'); li.className = 'lista-vazia';
-    li.innerHTML = '<b>▮▮▯▮</b>Nenhuma leitura ainda. Bipe o primeiro produto da prateleira.';
+    li.innerHTML = leituras.length ? '<b>∅</b>Nada com esse filtro.' : '<b>▮▮▯▮</b>Nenhuma leitura ainda. Bipe o primeiro produto da prateleira.';
     ul.append(li);
   }
   mostrar200.forEach((l, i) => {
@@ -477,14 +494,131 @@ function atualizarTela() {
       l.estoque != null ? 'estoque ' + l.estoque : ''].filter(Boolean).join(' · '));
     txt.append(l1, l2);
     li.append(txt);
+    li.onclick = (e) => { if (!e.target.closest('button')) abrirDetalhe(l); };
     if (!l.pendente) {
       const b = document.createElement('button'); b.textContent = '✕'; b.setAttribute('aria-label', 'Apagar leitura');
-      b.onclick = () => removerComConfirmacao(l);
+      b.onclick = (e) => { e.stopPropagation(); removerComConfirmacao(l); };
       li.append(b);
     }
     ul.append(li);
   });
   ul.dataset.ult = mostrar200.length ? String(mostrar200[0].id ?? mostrar200[0].dataHora) : '';
+}
+
+function situacao(l) {
+  if (l.pendente) return { cls: 'pend', ico: '⏳', txt: 'AGUARDANDO ENVIO', exp: 'Ainda não chegou na central. Vai sozinha quando a conexão voltar.' };
+  if (l.jaLido) return { cls: 'dup', ico: '↺', txt: 'JÁ LIDO ANTES', exp: 'Este produto já tinha sido bipado — a leitura repetida foi bloqueada.' };
+  if (l.desconhecido) return { cls: 'desc', ico: '?', txt: 'EAN DESCONHECIDO', exp: 'Não existe no catálogo. Fica registrado para conferência.' };
+  if (l.estoque != null && l.estoque <= 0) return { cls: 'semest', ico: '!', txt: 'SEM ESTOQUE NO SISTEMA', exp: 'Está na gôndola, mas o sistema diz estoque ≤ 0.' };
+  return { cls: 'ok', ico: '✓', txt: 'OK', exp: l.codprod || !temCatalogo ? 'Produto encontrado na gôndola.' : 'Gravado (sem catálogo carregado).' };
+}
+
+function passaFiltro(l, c) {
+  if (!filtro) return true;
+  if (filtro === 'setor') return l.setor === c.setor;
+  if (filtro.startsWith('S:')) return l.setor === filtro.slice(2);
+  if (filtro === 'pend') return !!l.pendente;
+  if (filtro === 'desc') return !l.pendente && !!l.desconhecido;
+  if (filtro === 'semest') return !l.pendente && !l.desconhecido && l.estoque != null && l.estoque <= 0;
+  return true;
+}
+
+function filtrar(f) {
+  filtro = filtro === f && f ? '' : f;
+  atualizarTela();
+  $('#cabLista').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function abrirDetalhe(l) {
+  if (!l) return;
+  const s = situacao(l);
+  $('#dtCab').className = 'dt-cab ' + s.cls;
+  $('#dtIco').textContent = s.ico;
+  $('#dtStatus').textContent = s.txt;
+  $('#dtDesc').textContent = l.descricao && !l.pendente ? l.descricao : (l.desconhecido ? 'EAN desconhecido' : l.ean);
+  $('#dtExplica').textContent = s.exp;
+  const dl = $('#dtCampos');
+  dl.replaceChildren();
+  const campo = (rot, val, cls = '') => {
+    if (val == null || val === '') return;
+    const d = document.createElement('div'); if (cls) d.className = cls;
+    const dt = document.createElement('dt'); dt.textContent = rot;
+    const dd = document.createElement('dd'); dd.textContent = val;
+    d.append(dt, dd); dl.append(d);
+  };
+  campo('Código de barras', l.ean, 'largo mono');
+  campo('Cód. produto', l.codprod);
+  campo('Estoque no sistema', l.estoque != null ? String(l.estoque).replace('.', ',') : '', l.estoque != null && l.estoque <= 0 ? 'neg' : '');
+  campo('Departamento', l.departamento, 'largo');
+  campo('Seção', l.secao, 'largo');
+  campo('Setor / corredor', l.setor);
+  campo('Operador', l.operador);
+  campo('Hora', l.dataHora ? `${l.dataHora.slice(8, 10)}/${l.dataHora.slice(5, 7)} às ${hora(l.dataHora)}` : '');
+  campo('Coletor', l.coletor);
+  campo('Pesável', l.pesavel ? 'Sim (balança)' : '');
+  const noSetor = leituras.filter((x) => x.setor === l.setor).length;
+  $('#dtSetorInfo').textContent = l.setor ? `${noSetor} leitura(s) deste aparelho no setor "${l.setor}".` : '';
+  $('#dtFiltrar').hidden = !l.setor;
+  $('#dtApagar').hidden = !!l.pendente || l.id == null || (Central.ativo && !Central.token);
+  const r = await abrir($('#dlgDetalhe'));
+  if (r === 'apagar') {
+    const alvo = l.jaLido ? leituras.find((x) => x.id === l.id) || l : l;
+    removerComConfirmacao(alvo);
+  } else if (r === 'setor') {
+    filtro = 'S:' + l.setor;
+    atualizarTela();
+    $('#cabLista').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+async function abrirResumo() {
+  const c = cfg();
+  const reais = leituras.filter((l) => !l.pendente);
+  const n = {
+    ok: reais.filter((l) => !l.desconhecido && !(l.estoque != null && l.estoque <= 0)).length,
+    semest: reais.filter((l) => !l.desconhecido && l.estoque != null && l.estoque <= 0).length,
+    desc: reais.filter((l) => l.desconhecido).length,
+    pend: leituras.length - reais.length,
+  };
+  const ini = leituras.find((l) => l.dataHora);
+  const fim = [...leituras].reverse().find((l) => l.dataHora);
+  let ritmo = '';
+  if (ini && fim && leituras.length > 1) {
+    const min = Math.max(1, (new Date(fim.dataHora.replace(' ', 'T')) - new Date(ini.dataHora.replace(' ', 'T'))) / 60000);
+    ritmo = ` · ${(leituras.length / min).toFixed(1).replace('.', ',')} por minuto`;
+  }
+  $('#rsSub').textContent = `${leituras.length} leitura(s)` + (ini ? ` desde ${hora(ini.dataHora)}` : '') + ritmo;
+  const tiles = [['', 'Total', leituras.length, 'todas'], ['ok', 'OK', n.ok, ''], ['semest', 'Sem estoque', n.semest, 'semest'],
+    ['desc', 'Desconhecidos', n.desc, 'desc']];
+  if (n.pend) tiles.push(['pend', 'Pendentes', n.pend, 'pend']);
+  const box = $('#rsTiles');
+  box.replaceChildren();
+  for (const [cls, rot, val, f] of tiles) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'rs-tile ' + cls;
+    b.innerHTML = `<small></small><b></b>`;
+    b.querySelector('small').textContent = rot; b.querySelector('b').textContent = val;
+    if (f) b.onclick = () => { $('#dlgResumo').close(); filtro = ''; filtrar(f === 'todas' ? '' : f); };
+    else b.disabled = true;
+    box.append(b);
+  }
+  const porSetor = {};
+  for (const l of leituras) porSetor[l.setor || '(sem setor)'] = (porSetor[l.setor || '(sem setor)'] || 0) + 1;
+  const lista = Object.entries(porSetor).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...lista.map((x) => x[1]));
+  const sb = $('#rsSetores');
+  sb.replaceChildren();
+  for (const [nome, qt] of lista) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'rs-setor' + (nome === c.setor ? ' atual' : '');
+    b.innerHTML = '<span class="nome"></span><span class="barra"><i></i></span><b></b>';
+    b.querySelector('.nome').textContent = nome + (nome === c.setor ? ' (atual)' : '');
+    b.querySelector('i').style.width = (100 * qt) / max + '%';
+    b.querySelector('b').textContent = qt;
+    b.onclick = () => { $('#dlgResumo').close(); filtro = ''; filtrar(nome === c.setor ? 'setor' : 'S:' + nome); };
+    sb.append(b);
+  }
+  await abrir($('#dlgResumo'));
 }
 
 function focarCampo() {
@@ -566,6 +700,7 @@ async function processar(codigo, origem) {
     return;
   }
   if (Central.ativo) return processarCentral(codigo, origem, c);
+  if (!DB.db) { Som.erro(); mostrar('erro', 'AGUARDE', codigo, 'O app ainda está carregando. Bipe de novo em um instante.', ''); return; }
   const info = Barcode.analisar(codigo, c.pesavel, c.digitos);
   const produto = temCatalogo ? await DB.buscarProduto(info) : null;
   const desconhecido = temCatalogo && !produto;
@@ -586,20 +721,20 @@ async function processar(codigo, origem) {
     Som.duplicado();
     const e = r.leitura;
     const outroEan = e.ean !== codigo ? `Mesmo produto já lido pelo EAN ${e.ean}\n` : '';
-    mostrar('dup', 'JÁ LIDO', codigo, e.descricao || '', `${outroEan}Lido em "${e.setor}" às ${hora(e.dataHora)} por ${e.operador}`);
+    mostrar('dup', 'JÁ LIDO', codigo, e.descricao || '', `${outroEan}Lido em "${e.setor}" às ${hora(e.dataHora)} por ${e.operador}`, { ...e, jaLido: true });
   } else {
     const l = r.leitura;
     leituras.push(l);
     if (desconhecido) {
       Som.alerta();
-      mostrar('desc', 'EAN DESCONHECIDO', l.ean, 'Não está no catálogo importado', pes + 'Gravado mesmo assim');
+      mostrar('desc', 'EAN DESCONHECIDO', l.ean, 'Não está no catálogo importado', pes + 'Gravado mesmo assim', l);
     } else if (produto && produto.estoque != null && produto.estoque <= 0) {
       Som.alerta();
-      mostrar('semest', 'OK • SEM ESTOQUE NO SISTEMA', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${produto.estoque}`);
+      mostrar('semest', 'OK • SEM ESTOQUE NO SISTEMA', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${produto.estoque}`, l);
     } else {
       Som.ok();
       const est = produto && produto.estoque != null ? ` • Estoque ${produto.estoque}` : '';
-      mostrar('ok', 'OK', l.ean, l.descricao || '(sem catálogo)', pes + (l.codprod ? 'Cód ' + l.codprod : '') + est);
+      mostrar('ok', 'OK', l.ean, l.descricao || '(sem catálogo)', pes + (l.codprod ? 'Cód ' + l.codprod : '') + est, l);
     }
   }
   atualizarTela();
@@ -788,6 +923,9 @@ async function iniciar() {
     if (l) removerComConfirmacao(l); else toast('Nenhuma leitura nesta contagem');
   };
   $('#btnFinalizar').onclick = finalizar;
+  $('#card').onclick = () => { if (cardLeitura) abrirDetalhe(cardLeitura); };
+  $('#btnResumo').onclick = abrirResumo;
+  $('#filtros').onclick = (e) => { const b = e.target.closest('button'); if (b) filtrar(b.dataset.f.startsWith('S:') ? '' : b.dataset.f); };
   $('#btnMenu').onclick = menu;
   $('#btnBaixar').onclick = baixar;
   $('#btnCompartilhar').onclick = compartilhar;

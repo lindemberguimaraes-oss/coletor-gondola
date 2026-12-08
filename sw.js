@@ -1,6 +1,6 @@
 // Service worker: guarda o app no aparelho para funcionar sem internet.
 // Ao publicar uma versão nova, troque o número abaixo.
-const VERSAO = 'coletor-gondola-v4';
+const VERSAO = 'coletor-gondola-v5';
 const ARQUIVOS = [
   './',
   './index.html',
