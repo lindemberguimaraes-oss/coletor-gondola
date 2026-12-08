@@ -1,6 +1,6 @@
 // Service worker: guarda o app no aparelho para funcionar sem internet.
 // Ao publicar uma versão nova, troque o número abaixo.
-const VERSAO = 'coletor-gondola-v2';
+const VERSAO = 'coletor-gondola-v4';
 const ARQUIVOS = [
   './',
   './index.html',
@@ -28,7 +28,9 @@ self.addEventListener('activate', (e) => {
 
 // Rede primeiro (pega atualizações quando há internet), cache quando offline.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/certificado')) return;   // central: sempre ao vivo
   e.respondWith(
     fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })   // sempre revalida (pega versão nova)
       .then((r) => {

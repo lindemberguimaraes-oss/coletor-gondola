@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Coletor Gôndola</title>
   <meta name="description" content="Bipar produtos da gôndola e exportar CSV para cruzar com o estoque.">
-  <meta name="theme-color" content="#1B5E20">
+  <meta name="theme-color" content="#0f1d14">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -17,7 +17,9 @@
 </head>
 <body>
   <header class="topo">
-    <h1>Coletor Gôndola</h1>
+    <div class="logo"><img src="icons/icon.svg" alt=""></div>
+    <h1>Gôndola</h1>
+    <span id="pilula" class="pilula"><i></i><span id="pilulaTxt">Modo CSV</span></span>
     <button id="btnMenu" class="icone" aria-label="Menu">⋮</button>
   </header>
 
@@ -30,9 +32,10 @@
     <p id="txtContagem" class="contagem"></p>
 
     <section id="card" class="card neutro" aria-live="polite">
+      <div id="cIco" class="c-ico">▮</div>
       <div id="cStatus" class="c-status">Pronto</div>
-      <div id="cEan" class="c-ean"></div>
       <div id="cDesc" class="c-desc">Escolha operador e setor, ligue a câmera e aponte para o código de barras.</div>
+      <div id="cEan" class="c-ean"></div>
       <div id="cInfo" class="c-info"></div>
     </section>
 
@@ -41,11 +44,12 @@
     <div class="linha-scan">
       <button id="btnCamera" class="primario">📷 Ligar câmera</button>
       <form id="formCodigo" class="form-codigo" autocomplete="off">
-        <input id="inCodigo" type="text" inputmode="numeric" placeholder="ou digite o código" enterkeyhint="done">
+        <input id="inCodigo" type="text" inputmode="numeric" placeholder="ou digite o código" enterkeyhint="done" autocomplete="off">
         <button type="submit">OK</button>
       </form>
     </div>
 
+    <div class="cab-lista"><h2>Últimas leituras</h2><span id="txtTotal"></span></div>
     <ul id="lista" class="lista"></ul>
   </main>
 
@@ -58,11 +62,23 @@
 
   <dialog id="dlgMenu" class="folha">
     <form method="dialog">
-      <button value="importar">Importar CSV de produtos</button>
-      <button value="ultimo">Compartilhar último CSV</button>
-      <button value="config">Configurações</button>
-      <button value="ajuda">Como instalar / ajuda</button>
+      <button value="central" id="mnCentral" hidden><span class="mi">🖥</span>Entrar em outro inventário (central)</button>
+      <button value="importar"><span class="mi">⤒</span>Importar CSV de produtos</button>
+      <button value="ultimo"><span class="mi">⤴</span>Compartilhar último CSV</button>
+      <button value="config"><span class="mi">⚙</span>Configurações</button>
+      <button value="ajuda"><span class="mi">?</span>Como instalar / ajuda</button>
       <button value="" class="fraco">Fechar</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgCentral">
+    <form method="dialog">
+      <h2>Entrar no inventário</h2>
+      <p>Digite o código de 4 números que aparece na tela da Central de Inventário (PC).</p>
+      <label>Código do inventário<input id="cenCodigo" inputmode="numeric" maxlength="4" autocomplete="off" autofocus></label>
+      <label>Nome deste aparelho<input id="cenNome" maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="Ex.: IPHONE JOÃO"></label>
+      <p id="cenMsg" class="msg-erro"></p>
+      <menu class="acoes"><button value="ok" class="primario">Entrar</button><button value="">Cancelar</button></menu>
     </form>
   </dialog>
 

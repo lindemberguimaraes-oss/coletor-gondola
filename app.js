@@ -226,6 +226,178 @@ const Som = {
 };
 
 // ------------------------------------------------------------ estado
+// ------------------------------------------------------------ modo central (PC da loja)
+/* Quando o app é aberto pelo endereço da Central de Inventário (http(s)://IP-do-PC/coletor/),
+   cada leitura vai na hora para o PC. Sem rede, fica guardada aqui e é enviada depois. */
+const Central = {
+  ativo: false,
+  online: false,
+  inventario: null,
+  token: LS.get('central_token', ''),
+  nome: LS.get('central_nome', ''),
+  fila: LS.get('central_fila', []),
+  enviando: false,
+
+  dispositivo() {
+    let d = LS.get('dispositivo', '');
+    if (!d) { d = 'web-' + Math.random().toString(36).slice(2, 10); LS.set('dispositivo', d); }
+    return d;
+  },
+  salvarFila() { LS.set('central_fila', this.fila); },
+
+  async req(metodo, rota, corpo, ms = 6000) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch('/api/' + rota, {
+        method: metodo, signal: ctl.signal, cache: 'no-store',
+        headers: corpo ? { 'Content-Type': 'application/json' } : {},
+        body: corpo ? JSON.stringify(corpo) : undefined,
+      });
+      let d = {};
+      try { d = await r.json(); } catch { /* */ }
+      this.online = true;
+      return r.ok ? { ok: d } : { http: r.status, erro: d.erro || `Erro ${r.status}` };
+    } catch {
+      this.online = false;
+      return { rede: true };
+    } finally { clearTimeout(t); }
+  },
+
+  async detectar() {
+    const r = await this.req('GET', 'info', null, 3000);
+    if (r.ok && r.ok.central) { this.ativo = true; LS.set('central_modo', true); return; }
+    // central desligada / sem Wi-Fi: continua no modo central se já entrou antes por este endereço
+    this.ativo = r.rede && LS.get('central_modo', false);
+  },
+
+  /** Pede o código do inventário até entrar (ou o usuário cancelar). */
+  async entrar(msg) {
+    if (document.querySelector('dialog[open]')) return false;
+    $('#cenNome').value = this.nome;
+    for (;;) {
+      $('#cenMsg').textContent = msg || '';
+      $('#cenCodigo').value = '';
+      if ((await abrir($('#dlgCentral'))) !== 'ok') return false;
+      const c = cfg();
+      const r = await this.req('POST', 'coletor/entrar', {
+        codigo: $('#cenCodigo').value.trim(), dispositivo: this.dispositivo(),
+        nome: $('#cenNome').value.trim(), tipo: 'WEB', operador: c.operador, setor: c.setor,
+      });
+      if (r.ok) {
+        this.token = r.ok.token; this.nome = r.ok.nome; this.inventario = r.ok.inventario;
+        LS.set('central_token', this.token); LS.set('central_nome', this.nome);
+        mostrar('neutro', 'Conectado à central', '', this.inventario.nome, `Coletor ${this.nome}`);
+        await this.carregarLeituras();
+        this.sincronizar();
+        return true;
+      }
+      msg = r.rede ? 'Sem conexão com a central. Confira o Wi-Fi.' : r.erro;
+    }
+  },
+
+  async contato() {
+    if (!this.token) return;
+    const c = cfg();
+    const r = await this.req('POST', 'coletor/contato', { token: this.token, operador: c.operador || null, setor: c.setor || null });
+    if (r.ok) { this.inventario = r.ok.inventario; this.sincronizar(); }
+    else if (r.http) this.tokenInvalido(r);
+    atualizarTela();
+  },
+
+  tokenInvalido(r) {
+    this.token = ''; LS.set('central_token', '');
+    this.inventario = null;
+    if (r.http === 410) {
+      if (this.fila.length) toast(`${this.fila.length} leitura(s) pendente(s) descartada(s): inventário fechado`);
+      this.fila = []; this.salvarFila();
+      leituras = [];
+    }
+    Som.erro();
+    mostrar('erro', r.http === 410 ? 'INVENTÁRIO FECHADO' : 'ENTRE NO INVENTÁRIO', '', r.erro, 'Digite o código do novo inventário');
+    atualizarTela();
+    this.entrar(r.erro);
+  },
+
+  async carregarLeituras() {
+    if (!this.token) return;
+    const r = await this.req('GET', 'coletor/leituras?token=' + encodeURIComponent(this.token));
+    if (!r.ok) return;
+    leituras = r.ok.leituras.reverse().map(daCentral).concat(this.fila.map(pendente));
+    atualizarTela();
+  },
+
+  /** Envia a fila pendente, na ordem. */
+  async sincronizar() {
+    if (this.enviando || !this.token || !this.fila.length) return;
+    this.enviando = true;
+    let n = 0;
+    try {
+      while (this.fila.length && this.token) {
+        const r = await this.req('POST', 'coletor/leitura', { token: this.token, ...this.fila[0] });
+        if (r.rede) break;
+        if (r.http === 401 || r.http === 410) { this.tokenInvalido(r); break; }
+        this.fila.shift(); this.salvarFila(); n++;   // ok ou erro de dados: sai da fila
+      }
+    } finally { this.enviando = false; }
+    if (n) { toast(`${n} leitura(s) pendente(s) enviada(s) à central`); await this.carregarLeituras(); }
+  },
+};
+
+/** leitura devolvida pela central → formato usado na tela/CSV */
+function daCentral(l) {
+  return {
+    id: l.id, ean: l.ean, codprod: l.codprod, descricao: l.descricao, estoque: l.estoque,
+    departamento: l.departamento, secao: l.secao, desconhecido: !!l.desconhecido,
+    setor: l.setor, operador: l.operador, dataHora: l.data_hora, filial: cfg().filial,
+    contagemId: Central.inventario ? 'INV' + Central.inventario.id : '', chave: l.codprod ? 'P:' + l.codprod : l.ean,
+  };
+}
+function pendente(p) {
+  return { pendente: true, ean: p.codigo, setor: p.setor, operador: p.operador, dataHora: p.data_hora, descricao: '(aguardando envio)' };
+}
+
+async function processarCentral(codigo, origem, c) {
+  if (!Central.token) { Som.erro(); mostrar('erro', 'ENTRE NO INVENTÁRIO', codigo, 'Digite o código do inventário', ''); Central.entrar(); return; }
+  const item = { codigo, setor: c.setor, operador: c.operador, origem, data_hora: agora() };
+  const guardar = () => {
+    Central.fila.push(item); Central.salvarFila();
+    leituras.push(pendente(item));
+    Som.alerta();
+    mostrar('semest', 'GUARDADO • SEM CONEXÃO', codigo, 'A leitura será enviada quando a central responder',
+      `${Central.fila.length} pendente(s) neste aparelho`);
+    atualizarTela();
+  };
+  if (Central.fila.length) { guardar(); Central.sincronizar(); return; }
+  const r = await Central.req('POST', 'coletor/leitura', { token: Central.token, ...item });
+  if (r.rede) { guardar(); return; }
+  if (r.http === 401 || r.http === 410) { Central.tokenInvalido(r); return; }
+  if (r.http) { Som.erro(); mostrar('erro', 'ERRO', codigo, r.erro, ''); return; }
+
+  const x = r.ok, l = x.leitura;
+  const loc = [l.departamento, l.secao].filter(Boolean).join(' › ');
+  const pes = (loc ? loc + '\n' : '') + (x.pesavel ? `PESÁVEL (balança ${x.codigo_balanca})  ` : '');
+  if (x.status === 'JA_LIDO') {
+    Som.duplicado();
+    const outroEan = l.ean !== codigo ? `Mesmo produto já lido pelo EAN ${l.ean}\n` : '';
+    const quem = x.outro_coletor ? ` (coletor ${l.coletor_nome})` : '';
+    mostrar('dup', 'JÁ LIDO', codigo, l.descricao || '', `${outroEan}Lido em "${l.setor}" às ${hora(l.data_hora)} por ${l.operador}${quem}`);
+  } else {
+    leituras.push(daCentral(l));
+    if (x.status === 'DESCONHECIDO') {
+      Som.alerta();
+      mostrar('desc', 'EAN DESCONHECIDO', l.ean, 'Não está no catálogo da central', pes + 'Gravado mesmo assim');
+    } else if (x.status === 'SEM_ESTOQUE') {
+      Som.alerta();
+      mostrar('semest', 'OK • SEM ESTOQUE NO SISTEMA', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${l.estoque}`);
+    } else {
+      Som.ok();
+      mostrar('ok', 'OK', l.ean, l.descricao || '', `${pes}Cód ${l.codprod || ''} • Estoque ${l.estoque}`);
+    }
+  }
+  atualizarTela();
+}
+
 let contagemId = 0;
 let temCatalogo = false;
 let leituras = [];          // da contagem aberta, em ordem de leitura
@@ -239,8 +411,13 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2600);
 }
 
+const ICONES = { neutro: '▮', ok: '✓', semest: '!', desc: '?', dup: '↺', erro: '✕' };
 function mostrar(classe, status, ean, desc, info) {
-  $('#card').className = 'card ' + classe;
+  const card = $('#card');
+  card.className = 'card ' + classe;
+  void card.offsetWidth;
+  card.classList.add('pop');
+  $('#cIco').textContent = ICONES[classe] || '▮';
   $('#cStatus').textContent = status;
   $('#cEan').textContent = ean || '';
   $('#cDesc').textContent = desc || '';
@@ -252,26 +429,62 @@ function atualizarTela() {
   $('#txtOperador').textContent = c.operador || '—';
   $('#txtSetor').textContent = c.setor || 'ESCOLHER';
   const noSetor = c.setor ? leituras.filter((l) => l.setor === c.setor).length : 0;
-  $('#txtContagem').textContent =
-    `Contagem #${contagemId} • Filial ${c.filial || '?'} • ${leituras.length} itens (setor: ${noSetor}) • ${temCatalogo ? 'catálogo OK' : 'sem catálogo'}`;
+  if (Central.ativo) {
+    const pend = Central.fila.length;
+    $('#txtContagem').textContent = !Central.token
+      ? 'Toque em ⋮ → Entrar no inventário para começar'
+      : !Central.online
+        ? `Sem conexão com a central. As leituras ficam guardadas aqui${pend ? ` (${pend})` : ''} e são enviadas sozinhas.`
+        : `🖥 ${Central.inventario ? Central.inventario.nome : 'Central'} · coletor ${Central.nome}` + (pend ? ` · enviando ${pend}…` : '');
+    $('#txtContagem').classList.toggle('alerta', !Central.online || !Central.token);
+  } else {
+    $('#txtContagem').textContent =
+      `Contagem #${contagemId} · Filial ${c.filial || '?'} · ${temCatalogo ? 'catálogo carregado' : 'sem catálogo (só EAN)'}`;
+    $('#txtContagem').classList.remove('alerta');
+  }
+
+  // pílula de conexão no topo
+  const pil = $('#pilula');
+  pil.className = 'pilula';
+  if (!Central.ativo) $('#pilulaTxt').textContent = `Modo CSV · #${contagemId}`;
+  else if (!Central.token) { pil.classList.add('off'); $('#pilulaTxt').textContent = 'Fora do inventário'; }
+  else if (!Central.online) { pil.classList.add('off'); $('#pilulaTxt').textContent = 'Sem conexão'; }
+  else if (Central.fila.length) { pil.classList.add('pend'); $('#pilulaTxt').textContent = `${Central.fila.length} pendente(s)`; }
+  else $('#pilulaTxt').textContent = 'Central conectada';
+  $('#txtTotal').textContent = leituras.length ? `${leituras.length} itens · ${noSetor} neste setor` : '';
 
   const ul = $('#lista');
+  const ultimoId = ul.dataset.ult || '';
   ul.replaceChildren();
-  for (const l of leituras.slice(-200).reverse()) {
-    const li = document.createElement('li');
-    const marca = l.desconhecido ? '⚠ ' : (l.estoque != null && l.estoque <= 0 ? '◐ ' : '');
-    const txt = document.createElement('div'); txt.className = 'txt';
-    const l1 = document.createElement('div'); l1.className = 'l1';
-    l1.textContent = `${marca}${l.ean}  ${l.descricao || ''}`;
-    const l2 = document.createElement('div'); l2.className = 'l2';
-    l2.textContent = [l.setor, hora(l.dataHora), l.operador, l.secao || '', l.pesavel ? 'pesável' : '',
-      l.estoque != null ? 'est ' + l.estoque : ''].filter(Boolean).join(' • ');
-    txt.append(l1, l2);
-    const b = document.createElement('button'); b.textContent = 'Apagar';
-    b.onclick = () => removerComConfirmacao(l);
-    li.append(txt, b);
+  const mostrar200 = leituras.slice(-200).reverse();
+  if (!mostrar200.length) {
+    const li = document.createElement('li'); li.className = 'lista-vazia';
+    li.innerHTML = '<b>▮▮▯▮</b>Nenhuma leitura ainda. Bipe o primeiro produto da prateleira.';
     ul.append(li);
   }
+  mostrar200.forEach((l, i) => {
+    const li = document.createElement('li');
+    if (l.pendente) li.classList.add('pend');
+    else if (l.desconhecido) li.classList.add('desc');
+    else if (l.estoque != null && l.estoque <= 0) li.classList.add('semest');
+    if (i === 0 && ultimoId && String(l.id ?? l.dataHora) !== ultimoId) li.classList.add('novo');
+    const txt = document.createElement('div'); txt.className = 'txt';
+    const l1 = document.createElement('div'); l1.className = 'l1';
+    l1.textContent = l.descricao || (l.desconhecido ? 'EAN desconhecido' : l.ean);
+    const l2 = document.createElement('div'); l2.className = 'l2';
+    const ean = document.createElement('span'); ean.className = 'ean'; ean.textContent = l.ean;
+    l2.append(ean, ' · ' + [hora(l.dataHora), l.setor, l.operador, l.pesavel ? 'pesável' : '',
+      l.estoque != null ? 'estoque ' + l.estoque : ''].filter(Boolean).join(' · '));
+    txt.append(l1, l2);
+    li.append(txt);
+    if (!l.pendente) {
+      const b = document.createElement('button'); b.textContent = '✕'; b.setAttribute('aria-label', 'Apagar leitura');
+      b.onclick = () => removerComConfirmacao(l);
+      li.append(b);
+    }
+    ul.append(li);
+  });
+  ul.dataset.ult = mostrar200.length ? String(mostrar200[0].id ?? mostrar200[0].dataHora) : '';
 }
 
 function focarCampo() {
@@ -300,7 +513,7 @@ async function pedirOperador() {
   $('#inOperador').value = cfg().operador;
   const r = await abrir($('#dlgOperador'));
   const v = $('#inOperador').value.trim().toUpperCase();
-  if (r === 'ok' && v) LS.set('operador', v);
+  if (r === 'ok' && v) { LS.set('operador', v); Central.contato(); }
   atualizarTela();
   if (r === 'ok' && !cfg().setor) await pedirSetor();
 }
@@ -323,6 +536,7 @@ async function pedirSetor() {
   const v = $('#inSetor').value.trim().toUpperCase();
   if (r === 'ok' && v) {
     LS.set('setor', v);
+    Central.contato();
     mostrar('neutro', 'Setor: ' + v, '', 'Pode bipar', '');
   }
   atualizarTela();
@@ -351,6 +565,7 @@ async function processar(codigo, origem) {
     if (!c.operador) pedirOperador(); else pedirSetor();
     return;
   }
+  if (Central.ativo) return processarCentral(codigo, origem, c);
   const info = Barcode.analisar(codigo, c.pesavel, c.digitos);
   const produto = temCatalogo ? await DB.buscarProduto(info) : null;
   const desconhecido = temCatalogo && !produto;
@@ -436,7 +651,14 @@ async function desligarCamera() {
 async function removerComConfirmacao(l) {
   const ok = await confirmar('Apagar leitura?', `${l.ean}\n${l.descricao || ''}\nSetor ${l.setor} • ${hora(l.dataHora)}`, 'Apagar');
   if (!ok) return;
-  await DB.remover(l.id);
+  if (Central.ativo) {
+    const r = await Central.req('POST', 'coletor/apagar', { token: Central.token, id: l.id });
+    if (r.rede) { toast('Sem conexão com a central: tente de novo'); return; }
+    if (r.http === 401 || r.http === 410) { Central.tokenInvalido(r); return; }
+    if (r.http) { toast(r.erro); return; }
+  } else {
+    await DB.remover(l.id);
+  }
   leituras = leituras.filter((x) => x.id !== l.id);
   ultimo = { c: '', t: 0 };
   mostrar('neutro', 'Leitura apagada', l.ean, l.descricao || '', '');
@@ -447,6 +669,13 @@ let ultimoCsv = null; // { nome, texto }
 
 async function finalizar() {
   if (!leituras.length) { toast('Nada bipado nesta contagem'); return; }
+  if (Central.ativo) {   // na central o inventário é fechado no PC; aqui só sai uma cópia
+    const nome = `leituras_${(Central.nome || 'coletor').replace(/\W+/g, '_')}_${agora().replace(/\D/g, '')}.csv`;
+    ultimoCsv = { nome, texto: Csv.gerar(leituras.filter((l) => !l.pendente)) };
+    LS.set('ultimoCsv', ultimoCsv);
+    mostrarExport(`Cópia das leituras deste aparelho (${leituras.length} itens).\nO inventário é fechado no PC da central.`);
+    return;
+  }
   const ok = await confirmar(`Finalizar contagem #${contagemId}?`,
     `${leituras.length} itens serão exportados em CSV.\nDepois disso uma nova contagem começa do zero.`, 'Finalizar e exportar');
   if (!ok) return;
@@ -535,8 +764,10 @@ function aplicarModoLeitor() {
 }
 
 async function menu() {
+  $('#mnCentral').hidden = !Central.ativo;
   const r = await abrir($('#dlgMenu'));
-  if (r === 'importar') $('#inArquivo').click();
+  if (r === 'central') Central.entrar();
+  else if (r === 'importar') $('#inArquivo').click();
   else if (r === 'ultimo') {
     ultimoCsv = ultimoCsv || LS.get('ultimoCsv', null);
     if (ultimoCsv) mostrarExport(ultimoCsv.nome); else toast('Nenhum CSV exportado ainda');
@@ -584,13 +815,23 @@ async function iniciar() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
   contagemId = await DB.contagemAberta();
-  leituras = await DB.leituras(contagemId);
+  await Central.detectar();
+  if (Central.ativo) {
+    $('#btnFinalizar').textContent = 'Exportar cópia (CSV)';
+    leituras = Central.fila.map(pendente);
+    if (Central.token) { await Central.contato(); await Central.carregarLeituras(); }
+    setInterval(() => Central.contato(), 15000);
+    window.addEventListener('online', () => Central.contato());
+  } else {
+    leituras = await DB.leituras(contagemId);
+  }
   temCatalogo = (await DB.totalProdutos()) > 0;
   aplicarModoLeitor();
   atualizarTela();
 
-  if (!cfg().operador) pedirOperador();
-  else if (!cfg().setor) pedirSetor();
+  if (!cfg().operador) await pedirOperador();
+  else if (!cfg().setor) await pedirSetor();
+  if (Central.ativo && !Central.token) await Central.entrar();
 
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
