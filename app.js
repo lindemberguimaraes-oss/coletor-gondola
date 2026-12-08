@@ -126,7 +126,7 @@ const DB = {
 // ------------------------------------------------------------ CSV
 const Csv = {
   CABECALHO: ['FILIAL', 'CONTAGEM', 'EAN', 'CHAVE', 'PESAVEL', 'SETOR', 'OPERADOR', 'DATA_HORA',
-    'CODPROD', 'DESCRICAO', 'ESTOQUE_CATALOGO', 'DESCONHECIDO', 'ORIGEM'],
+    'CODPROD', 'DESCRICAO', 'ESTOQUE_CATALOGO', 'DESCONHECIDO', 'ORIGEM', 'DEPARTAMENTO', 'SECAO'],
   campo(s) {
     s = s == null ? '' : String(s);
     return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -136,7 +136,8 @@ const Csv = {
     const linhas = [this.CABECALHO.join(';')];
     for (const l of leituras) {
       linhas.push([l.filial, l.contagemId, l.ean, l.chave, l.pesavel ? 'S' : 'N', l.setor, l.operador,
-        l.dataHora, l.codprod || '', l.descricao || '', this.num(l.estoque), l.desconhecido ? 'S' : 'N', l.origem]
+        l.dataHora, l.codprod || '', l.descricao || '', this.num(l.estoque), l.desconhecido ? 'S' : 'N', l.origem,
+        l.departamento || '', l.secao || '']
         .map((x) => this.campo(x)).join(';'));
     }
     return linhas.join('\r\n') + '\r\n';
@@ -175,6 +176,8 @@ const Csv = {
     let iCod = idx('CODPROD', 'COD_PROD', 'CODIGO', 'COD');
     let iDesc = idx('DESCRICAO', 'DESCRIÇÃO', 'PRODUTO', 'NOME');
     let iEst = idx('ESTOQUE', 'QTESTGER', 'QTEST', 'DISPONIVEL', 'QT_ESTOQUE', 'SALDO');
+    const iDep = idx('DEPARTAMENTO', 'DEPTO');
+    const iSec = idx('SECAO', 'SEÇÃO', 'SUBDEPARTAMENTO');
     const temCab = iEan >= 0;
     if (!temCab) { iEan = 0; iCod = 1; iDesc = 2; iEst = 3; }
     const produtos = []; let ignoradas = 0;
@@ -188,6 +191,8 @@ const Csv = {
         codprod: cod ? Barcode.normalizar(cod) : null,
         descricao: (c[iDesc] || '').trim() || null,
         estoque: iEst >= 0 ? this.numero(c[iEst]) : null,
+        departamento: iDep >= 0 ? ((c[iDep] || '').trim() || null) : null,
+        secao: iSec >= 0 ? ((c[iSec] || '').trim() || null) : null,
       });
     }
     return { produtos, ignoradas };
@@ -259,7 +264,7 @@ function atualizarTela() {
     const l1 = document.createElement('div'); l1.className = 'l1';
     l1.textContent = `${marca}${l.ean}  ${l.descricao || ''}`;
     const l2 = document.createElement('div'); l2.className = 'l2';
-    l2.textContent = [l.setor, hora(l.dataHora), l.operador, l.pesavel ? 'pesável' : '',
+    l2.textContent = [l.setor, hora(l.dataHora), l.operador, l.secao || '', l.pesavel ? 'pesável' : '',
       l.estoque != null ? 'est ' + l.estoque : ''].filter(Boolean).join(' • ');
     txt.append(l1, l2);
     const b = document.createElement('button'); b.textContent = 'Apagar';
@@ -349,18 +354,24 @@ async function processar(codigo, origem) {
   const info = Barcode.analisar(codigo, c.pesavel, c.digitos);
   const produto = temCatalogo ? await DB.buscarProduto(info) : null;
   const desconhecido = temCatalogo && !produto;
+  // caixa e unidade (EANs diferentes) do mesmo produto contam como uma leitura só
+  const chave = produto && produto.codprod ? 'P:' + produto.codprod : info.chave;
   const r = await DB.registrar({
-    contagemId, ean: info.ean, chave: info.chave, pesavel: info.pesavel,
+    contagemId, ean: info.ean, chave, pesavel: info.pesavel,
     setor: c.setor, operador: c.operador, filial: c.filial, dataHora: agora(), origem,
     codprod: produto ? produto.codprod : null, descricao: produto ? produto.descricao : null,
     estoque: produto && produto.estoque != null ? produto.estoque : null, desconhecido,
+    departamento: produto ? produto.departamento || null : null,
+    secao: produto ? produto.secao || null : null,
   });
 
-  const pes = info.pesavel ? `PESÁVEL (balança ${info.codigoBalanca})  ` : '';
+  const loc = [produto && produto.departamento, produto && produto.secao].filter(Boolean).join(' › ');
+  const pes = (loc ? loc + '\n' : '') + (info.pesavel ? `PESÁVEL (balança ${info.codigoBalanca})  ` : '');
   if (r.dup) {
     Som.duplicado();
     const e = r.leitura;
-    mostrar('dup', 'JÁ LIDO', codigo, e.descricao || '', `Lido em "${e.setor}" às ${hora(e.dataHora)} por ${e.operador}`);
+    const outroEan = e.ean !== codigo ? `Mesmo produto já lido pelo EAN ${e.ean}\n` : '';
+    mostrar('dup', 'JÁ LIDO', codigo, e.descricao || '', `${outroEan}Lido em "${e.setor}" às ${hora(e.dataHora)} por ${e.operador}`);
   } else {
     const l = r.leitura;
     leituras.push(l);

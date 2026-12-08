@@ -82,7 +82,7 @@ main { flex: 1; padding: 10px 16px 0; display: flex; flex-direction: column; gap
 .c-status { font-size: 22px; font-weight: 800; }
 .c-ean { font: 18px/1.3 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
 .c-desc { font-size: 16px; }
-.c-info { font-size: 13px; opacity: .9; }
+.c-info { font-size: 13px; opacity: .9; white-space: pre-line; }
 
 #reader { width: 100%; border-radius: 12px; overflow: hidden; background: #000; }
 #reader video { width: 100% !important; display: block; }
