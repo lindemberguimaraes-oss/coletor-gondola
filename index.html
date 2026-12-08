@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Coletor Gôndola</title>
+  <meta name="description" content="Bipar produtos da gôndola e exportar CSV para cruzar com o estoque.">
+  <meta name="theme-color" content="#1B5E20">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Gôndola">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topo">
+    <h1>Coletor Gôndola</h1>
+    <button id="btnMenu" class="icone" aria-label="Menu">⋮</button>
+  </header>
+
+  <main>
+    <div class="linha2">
+      <button id="btnOperador" class="seletor"><small>Operador</small><span id="txtOperador">—</span></button>
+      <button id="btnSetor" class="seletor forte"><small>Setor</small><span id="txtSetor">ESCOLHER</span></button>
+    </div>
+
+    <p id="txtContagem" class="contagem"></p>
+
+    <section id="card" class="card neutro" aria-live="polite">
+      <div id="cStatus" class="c-status">Pronto</div>
+      <div id="cEan" class="c-ean"></div>
+      <div id="cDesc" class="c-desc">Escolha operador e setor, ligue a câmera e aponte para o código de barras.</div>
+      <div id="cInfo" class="c-info"></div>
+    </section>
+
+    <div id="reader" hidden></div>
+
+    <div class="linha-scan">
+      <button id="btnCamera" class="primario">📷 Ligar câmera</button>
+      <form id="formCodigo" class="form-codigo" autocomplete="off">
+        <input id="inCodigo" type="text" inputmode="numeric" placeholder="ou digite o código" enterkeyhint="done">
+        <button type="submit">OK</button>
+      </form>
+    </div>
+
+    <ul id="lista" class="lista"></ul>
+  </main>
+
+  <footer class="rodape">
+    <button id="btnDesfazer">Desfazer</button>
+    <button id="btnFinalizar" class="primario">Finalizar e exportar CSV</button>
+  </footer>
+
+  <!-- ===================== diálogos ===================== -->
+
+  <dialog id="dlgMenu" class="folha">
+    <form method="dialog">
+      <button value="importar">Importar CSV de produtos</button>
+      <button value="ultimo">Compartilhar último CSV</button>
+      <button value="config">Configurações</button>
+      <button value="ajuda">Como instalar / ajuda</button>
+      <button value="" class="fraco">Fechar</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgOperador">
+    <form method="dialog">
+      <h2>Operador</h2>
+      <input id="inOperador" type="text" autofocus placeholder="Nome ou matrícula" autocapitalize="characters">
+      <menu class="acoes"><button value="ok" class="primario">OK</button><button value="">Cancelar</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="dlgSetor">
+    <form method="dialog">
+      <h2>Setor / corredor</h2>
+      <input id="inSetor" type="text" autofocus placeholder="Ex.: CORREDOR 05 - BISCOITOS" autocapitalize="characters">
+      <p id="pSetoresUsados" class="dica">Ou toque em um setor já usado:</p>
+      <div id="setoresUsados" class="setores"></div>
+      <menu class="acoes"><button value="ok" class="primario">OK</button><button value="">Cancelar</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="dlgConfirma">
+    <form method="dialog">
+      <h2 id="confTitulo"></h2>
+      <p id="confTexto" class="pre"></p>
+      <menu class="acoes"><button value="ok" id="confOk" class="primario">OK</button><button value="">Cancelar</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="dlgExport">
+    <form method="dialog">
+      <h2>CSV pronto</h2>
+      <p id="expTexto" class="pre"></p>
+      <menu>
+        <button type="button" id="btnBaixar">Baixar</button>
+        <button type="button" id="btnCompartilhar" class="primario">Compartilhar</button>
+      </menu>
+      <menu><button value="" class="fraco">Fechar</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="dlgConfig">
+    <form method="dialog">
+      <h2>Configurações</h2>
+      <label>Filial (CODFILIAL)<input id="cfgFilial" type="text" inputmode="numeric"></label>
+      <label class="chk"><input id="cfgPesavel" type="checkbox"> EAN-13 começando com 2 = etiqueta de balança</label>
+      <label>Dígitos do código da balança após o "2" (4 a 6)<input id="cfgDigitos" type="number" min="4" max="6"></label>
+      <label class="chk"><input id="cfgLeitorFisico" type="checkbox"> Leitor físico (coletor/Bluetooth): manter o campo focado sem teclado na tela</label>
+      <label class="chk"><input id="cfgBipe" type="checkbox"> Bipe</label>
+      <label class="chk"><input id="cfgVibrar" type="checkbox"> Vibrar (só Android)</label>
+      <menu class="acoes"><button value="ok" class="primario">Salvar</button><button value="">Cancelar</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="dlgAjuda">
+    <form method="dialog">
+      <h2>Instalar como app</h2>
+      <p><b>iPhone:</b> abra este endereço no <b>Safari</b> → botão Compartilhar (□↑) → <b>Adicionar à Tela de Início</b>.</p>
+      <p><b>Android:</b> no Chrome → menu ⋮ → <b>Instalar app</b> (ou "Adicionar à tela inicial").</p>
+      <p>Depois de aberto uma vez, funciona sem internet. As leituras ficam guardadas no aparelho até você finalizar e exportar.</p>
+      <h2>CSV de produtos</h2>
+      <p class="pre">Separador ; , ou TAB, com cabeçalho:
+EAN;CODPROD;DESCRICAO;ESTOQUE
+7891000100103;1234;LEITE INTEGRAL 1L;48</p>
+      <p>Também aceita CODAUXILIAR no lugar de EAN e QTESTGER no lugar de ESTOQUE. Importar de novo substitui o catálogo.</p>
+      <menu><button value="" class="primario">Fechar</button></menu>
+    </form>
+  </dialog>
+
+  <input id="inArquivo" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="lib/html5-qrcode.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
